@@ -229,7 +229,10 @@ a.back-link{font-size:13px; color:var(--navy); cursor:pointer; text-decoration:n
     </div>
     <div class="row-between">
       <div style="font-size:17px; font-weight:700; color:var(--navy);">Control Plan ทั้งหมด</div>
-      <button class="btn btn-primary" onclick="openCharModal()">+ สร้าง Characteristic ใหม่</button>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-ghost" onclick="openCpDraftPicker()">สร้างร่างจาก FMEA</button>
+        <button class="btn btn-primary" onclick="openCharModal()">+ สร้าง Characteristic ใหม่</button>
+      </div>
     </div>
     <div class="table-scroll" id="cp-table-wrap"><p class="empty-state">ยังไม่มี Characteristic</p></div>
   </div>
@@ -1381,7 +1384,9 @@ function nextCharNoFor(pid) {
 function blankChar(no) { return { key: uid(), charNo:String(no), productChar:'', processChar:'', spec:'', document:'', evaluation:'', sampleSize:'', frequency:'', qualityRecord:'', owner:'', reaction:'', linkedMode:'' }; }
 let modalCpChars = [];
 let modalCpPid = null;
-function openCharModal(pid, cid, linkKey) {
+// draftChars (optional): pre-filled cards from "สร้างร่างจาก FMEA". The Process is then locked, because the drafts
+// link to that Process's Causes and switching Process would throw them away.
+function openCharModal(pid, cid, linkKey, draftChars) {
   const c = (pid && cid) ? allProcesses[pid].controlPlan.chars[cid] : null;
   const isEdit = !!c;
   if (isEdit) {
@@ -1396,11 +1401,13 @@ function openCharModal(pid, cid, linkKey) {
       </div>
     `);
   } else {
-    modalCpChars = [blankChar(nextCharNoFor(pid || sortedProcessIds()[0]))];
-    if (linkKey) modalCpChars[0].linkedMode = linkKey;  // pre-link only (from Coverage Check); nothing is saved until the user clicks save
+    const isDraft = !!(draftChars && draftChars.length);
+    modalCpChars = isDraft ? draftChars : [blankChar(nextCharNoFor(pid || sortedProcessIds()[0]))];
+    if (linkKey && !isDraft) modalCpChars[0].linkedMode = linkKey;  // pre-link only (from Coverage Check); nothing is saved until the user clicks save
     showModal(`
-      <h2>สร้าง Characteristic ใหม่</h2>
-      <div style="margin-bottom:12px;"><label>เลือก Process</label><select id="mch-process" onchange="onModalProcessChange()">${processOptionsHtml(pid)}</select></div>
+      <h2>${isDraft ? 'ร่าง Control Plan จาก FMEA (' + draftChars.length + ' รายการ)' : 'สร้าง Characteristic ใหม่'}</h2>
+      ${isDraft ? `<div class="note">ข้อความถูกดึงมาจาก FMEA เป็น<b>ร่าง</b>เท่านั้น &mdash; FMEA เขียนเป็น "สิ่งที่ผิด" แต่ Control Plan ต้องเขียนเป็น "สิ่งที่คุม/วัดได้" (เช่น "รอยเชื่อมรั่ว" &rarr; "Leak rate ≤ 5 g/yr") กรุณาแก้ข้อความ เติม Spec, จำนวน, ความถี่, Owner, Reaction และลบการ์ดที่ซ้ำกันออก (Characteristic เดียวคุมได้หลาย Cause) ก่อนกดบันทึก ยังไม่มีอะไรถูกบันทึกจนกว่าจะกด "บันทึกทั้งหมด"</div>` : ''}
+      <div style="margin-bottom:12px;"><label>เลือก Process</label><select id="mch-process" onchange="onModalProcessChange()" ${isDraft ? 'disabled' : ''}>${processOptionsHtml(pid)}</select></div>
       <div id="mch-cards"></div>
       <button class="btn btn-sm btn-ghost" onclick="addModalCharCard()">+ เพิ่ม Characteristic</button>
       <div class="row-between" style="margin-top:16px; margin-bottom:0;">
@@ -1445,6 +1452,7 @@ function renderModalCharCards() {
         <span>Characteristic ${i+1}</span>
         ${modalCpChars.length > 1 ? `<button class="btn btn-sm btn-danger" onclick="removeModalCharCard('${c.key}')">ลบ</button>` : ''}
       </div>
+      ${c.source ? `<div style="font-size:11.5px; color:var(--ink-soft); background:var(--navy-soft); border-radius:6px; padding:6px 10px; margin-bottom:10px;">ที่มาจาก FMEA: ${c.source}</div>` : ''}
       <div class="grid3" style="margin-bottom:12px;"><div><label>No.</label><input type="text" value="${escapeHtml(c.charNo)}" oninput="updateModalChar('${c.key}','charNo',this.value)" style="width:100px;"></div></div>
       <div style="margin-bottom:12px;"><label>เชื่อมโยงกับ Failure Mode (FMEA)</label><select onchange="updateModalChar('${c.key}','linkedMode',this.value)">${allFailureModesOptionsHtml(c.linkedMode)}</select></div>
       <div class="grid2">
@@ -1595,6 +1603,75 @@ function renderCoverageCheck() {
   el.innerHTML = head + `<div style="display:flex; gap:10px; flex-wrap:wrap;">${cards}</div>` + `<div class="table-scroll">${table}</div>`;
 }
 
+// ================= DRAFT CONTROL PLAN FROM FMEA (semi-automatic) =================
+// Step 1: pick a Process and tick Failure Causes (pre-ticked: AP H/M causes not yet covered).
+// Step 2: open the normal "create Characteristic" form with one pre-filled card per ticked Cause:
+//   productChar <- Failure Mode, processChar <- Failure Cause, document <- Prevention Control,
+//   evaluation <- Current Detection, linkedMode <- that Cause. Nothing is written to Firebase until the user saves.
+let cpDraftRows = [];
+function isDefaultDraftPick(r) { return !r.covered && (r.ap === 'H' || r.ap === 'M'); }
+function openCpDraftPicker(pid) {
+  const { rows } = computeCoverage();
+  if (!rows.length) { alert('ยังไม่มี Failure Cause ใน FMEA ให้สร้างร่างครับ'); return; }
+  const pidsWithCauses = sortedProcessIds().filter(id => rows.some(r => r.pid === id));
+  if (!pid || !pidsWithCauses.includes(pid)) pid = (rows.find(isDefaultDraftPick) || rows[0]).pid;
+  showModal(`
+    <h2>สร้างร่าง Control Plan จาก FMEA</h2>
+    <p style="font-size:13px; color:var(--ink-soft); margin:0 0 12px;">เลือก Failure Cause ที่ต้องการให้มี Characteristic คุม ระบบติ๊กไว้ให้ก่อนเฉพาะ AP = H และ M ที่ยังไม่มี Control Plan คุม แล้วจะเปิดฟอร์มร่างให้ตรวจและแก้ก่อนบันทึก</p>
+    <div style="margin-bottom:12px;"><label>Process</label><select id="cpd-process" onchange="renderCpDraftList()">${pidsWithCauses.map(id => `<option value="${id}" ${id === pid ? 'selected' : ''}>${escapeHtml(processLabel(id))}</option>`).join('')}</select></div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+      <button class="btn btn-sm btn-ghost" onclick="cpDraftSelect('gap')">เลือก H/M ที่ยังไม่มีคุม</button>
+      <button class="btn btn-sm btn-ghost" onclick="cpDraftSelect('all')">เลือกทั้งหมด</button>
+      <button class="btn btn-sm btn-ghost" onclick="cpDraftSelect('none')">ล้าง</button>
+    </div>
+    <div id="cpd-list" style="max-height:50vh; overflow-y:auto; border:1px solid var(--line); border-radius:8px; padding:4px 12px;"></div>
+    <div class="row-between" style="margin-top:16px; margin-bottom:0;">
+      <a class="back-link" onclick="closeModal()">ยกเลิก</a>
+      <button class="btn btn-primary" onclick="buildCpDraft()">สร้างร่าง &rarr;</button>
+    </div>
+  `);
+  renderCpDraftList();
+}
+function renderCpDraftList() {
+  const pid = document.getElementById('cpd-process').value;
+  cpDraftRows = computeCoverage().rows.filter(r => r.pid === pid);
+  const apCls = { H: 'badge-coral', M: 'badge-amber', L: 'badge-teal', NA: 'badge-slate' };
+  document.getElementById('cpd-list').innerHTML = cpDraftRows.map(r => `
+    <label class="export-picker-row" style="align-items:flex-start; cursor:pointer; margin:0; font-size:12.5px; color:var(--ink);">
+      <input type="checkbox" data-key="${r.key}" ${isDefaultDraftPick(r) ? 'checked' : ''} style="margin-top:3px; flex-shrink:0;">
+      <span class="badge ${apCls[r.ap]}" style="flex-shrink:0;">${r.ap === 'NA' ? 'S/O/D ไม่ครบ' : 'AP ' + r.ap}</span>
+      <span style="flex:1; min-width:0;">
+        <span style="color:var(--ink-soft);">FE${escapeHtml(r.fe.feNo)}: ${nl2br(r.fe.effect)} &middot; Mode: ${nl2br(r.m.failureMode)}</span><br>
+        <b>Cause: ${nl2br(r.c.cause)}</b>
+        ${r.covered ? '<span class="badge badge-teal" style="margin-left:6px;">มี Control Plan คุมแล้ว</span>' : ''}
+      </span>
+    </label>`).join('');
+}
+function cpDraftSelect(mode) {
+  document.querySelectorAll('#cpd-list input[type=checkbox]').forEach(cb => {
+    const r = cpDraftRows.find(x => x.key === cb.dataset.key);
+    cb.checked = mode === 'all' ? true : (mode === 'none' ? false : isDefaultDraftPick(r));
+  });
+}
+function buildCpDraft() {
+  const pid = document.getElementById('cpd-process').value;
+  const keys = new Set(Array.from(document.querySelectorAll('#cpd-list input:checked')).map(cb => cb.dataset.key));
+  const picked = cpDraftRows.filter(r => keys.has(r.key));  // keep FMEA order, not click order
+  if (!picked.length) { alert('ติ๊กเลือก Failure Cause อย่างน้อย 1 รายการก่อนนะครับ'); return; }
+  const startNo = nextCharNoFor(pid);
+  const drafts = picked.map((r, i) => ({
+    ...blankChar(startNo + i),
+    productChar: r.m.failureMode || '',
+    processChar: r.c.cause || '',
+    document: r.c.prevention || '',
+    evaluation: r.c.detectionControl || '',
+    linkedMode: r.key,
+    // display-only (never saved): saveCharModal writes an explicit field list
+    source: `${r.ap === 'NA' ? 'S/O/D ไม่ครบ' : 'AP ' + r.ap} &middot; FE${escapeHtml(r.fe.feNo)} (S=${escapeHtml(r.fe.severity)}) &middot; Mode: ${nl2br(r.m.failureMode)} &middot; Cause: ${nl2br(r.c.cause)}`
+  }));
+  openCharModal(pid, null, null, drafts);
+}
+
 // ---------- Export ----------
 function toggleExportPicker() {
   const el = document.getElementById('export-picker');
@@ -1695,6 +1772,10 @@ window.deleteChar = deleteChar;
 window.toggleExportPicker = toggleExportPicker;
 window.exportCombined = exportCombined;
 window.toggleCoverageFilter = toggleCoverageFilter;
+window.openCpDraftPicker = openCpDraftPicker;
+window.renderCpDraftList = renderCpDraftList;
+window.cpDraftSelect = cpDraftSelect;
+window.buildCpDraft = buildCpDraft;
 </script>
 </body>
 </html>
