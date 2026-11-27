@@ -141,6 +141,35 @@ a.back-link{font-size:13px; color:var(--navy); cursor:pointer; text-decoration:n
 .log-item b{color:var(--ink);}
 .log-item ul{margin:4px 0 0; padding-left:18px;}
 
+/* ----- Risk Dashboard ----- */
+.rd-head{display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; margin-bottom:14px;}
+.rd-head h2{margin:0 !important;}
+.rd-sub{font-size:12.5px; color:var(--ink-soft); margin-top:2px;}
+.rd-alert{display:flex; flex-wrap:wrap; gap:6px 18px; align-items:center; background:var(--coral-soft); border:1px solid #F0C7BF; border-radius:8px; padding:9px 14px; margin-bottom:14px; font-size:13px; color:#8E3324;}
+.rd-alert.ok{background:var(--teal-soft); border-color:#BFE3DC; color:#1D7468;}
+.rd-alert a{color:inherit; font-weight:600; cursor:pointer; text-decoration:underline; text-underline-offset:2px;}
+.rd-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px;}
+.rd-card{display:flex; flex-direction:column; justify-content:flex-start; border:1px solid var(--line); border-radius:10px; padding:16px 18px; background:#FBFCFD; cursor:pointer; transition:border-color .15s, box-shadow .15s; text-align:left; font:inherit; color:inherit; width:100%;}
+.rd-card:hover{border-color:var(--navy); box-shadow:0 4px 14px rgba(14,39,56,0.08);}
+.rd-card:focus-visible{outline:2px solid var(--navy); outline-offset:2px;}
+.rd-card-title{font-size:11.5px; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; color:var(--ink-faint); display:flex; justify-content:space-between; align-items:center;}
+.rd-card-title .go{font-size:12px; text-transform:none; letter-spacing:0; color:var(--navy); opacity:0; transition:opacity .15s;}
+.rd-card:hover .go{opacity:1;}
+.rd-hero{font-family:'IBM Plex Mono', monospace; font-size:30px; font-weight:600; color:var(--navy); line-height:1.1; margin:8px 0 2px;}
+.rd-hero small{font-family:'IBM Plex Sans'; font-size:13px; font-weight:500; color:var(--ink-soft); margin-left:6px;}
+.rd-bar{display:flex; gap:2px; height:10px; border-radius:4px; overflow:hidden; background:var(--line-soft); margin:12px 0 12px;}
+.rd-bar span{display:block; height:100%; min-width:6px;}  /* a non-zero share (e.g. 2% AP H) must stay visible */
+.rd-legend{display:flex; flex-direction:column; gap:6px;}
+.rd-row{display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ink-soft);}
+.rd-row .dot{width:9px; height:9px; border-radius:3px; flex-shrink:0;}
+.rd-row .num{margin-left:auto; font-family:'IBM Plex Mono', monospace; font-weight:600; color:var(--ink);}
+.rd-row .pct{font-family:'IBM Plex Mono', monospace; color:var(--ink-faint); width:42px; text-align:right;}
+.rd-meter{margin-top:10px;}
+.rd-meter-top{display:flex; justify-content:space-between; font-size:12.5px; color:var(--ink-soft); margin-bottom:5px;}
+.rd-meter-top b{font-family:'IBM Plex Mono', monospace; color:var(--ink);}
+.rd-meter .rd-bar{margin:0; height:8px;}
+.rd-foot{display:flex; gap:8px; flex-wrap:wrap; margin-top:14px; padding-top:12px; border-top:1px solid var(--line-soft);}
+
 #modal-overlay{position:fixed; inset:0; background:rgba(14,39,56,0.5); z-index:100; overflow-y:auto; padding:5vh 16px;}
 #modal-box{max-width:680px; margin:0 auto;}
 </style>
@@ -433,7 +462,8 @@ function duplicateProcess(pid) {
   });
 }
 function computeRiskStats() {
-  let countH = 0, countM = 0, countL = 0, openActions = 0, inProgressActions = 0, noFmeaCount = 0, noCpCount = 0;
+  let countH = 0, countM = 0, countL = 0, countNA = 0, openActions = 0, inProgressActions = 0, closedActions = 0, noFmeaCount = 0, noCpCount = 0;
+  const processCount = Object.keys(allProcesses).length;
   Object.keys(allProcesses).forEach(pid => {
     const p = allProcesses[pid];
     if (!fmeaModeCount(p)) noFmeaCount++;
@@ -443,33 +473,109 @@ function computeRiskStats() {
         Object.values(fe.modes || {}).forEach(m => {
           Object.values(m.causes || {}).forEach(c => {
             const ap = calcAP(fe.severity, c.occurrence, c.detection);
-            if (ap === 'H') { countH++; if ((c.status||'open') === 'open') openActions++; else if (c.status === 'inprogress') inProgressActions++; }
+            if (ap === 'H') {
+              countH++;
+              const st = c.status || 'open';
+              if (st === 'open') openActions++; else if (st === 'inprogress') inProgressActions++; else if (st === 'closed') closedActions++;
+            }
             else if (ap === 'M') countM++;
             else if (ap === 'L') countL++;
+            else countNA++;
           });
         });
       });
     });
   });
-  const uncoveredH = computeCoverage().rows.filter(r => r.ap === 'H' && !r.covered).length;
-  return { countH, countM, countL, openActions, inProgressActions, noFmeaCount, noCpCount, uncoveredH };
+  const cov = computeCoverage().stats;
+  const uncoveredH = cov.H.total - cov.H.covered;
+  const totalCauses = countH + countM + countL + countNA;
+  return { processCount, totalCauses, countH, countM, countL, countNA, openActions, inProgressActions, closedActions,
+           noFmeaCount, noCpCount, uncoveredH, covH: cov.H, covM: cov.M };
 }
 function renderRiskDashboard() {
   const el = document.getElementById('risk-dashboard-wrap');
   if (!el) return;
   const s = computeRiskStats();
-  const chip = (cls, label, onclick) => `<span class="badge ${cls}" style="font-size:13px; padding:7px 14px;${onclick?' cursor:pointer;':''}"${onclick?` onclick="${onclick}"`:''}>${label}</span>`;
+  const pct = (n, d) => d ? Math.round(n / d * 100) : 0;
+  // Stacked bar: segment widths by share; zero-count segments are omitted so the 2px gaps stay clean
+  const bar = segs => {
+    const total = segs.reduce((a, x) => a + x.n, 0);
+    if (!total) return '<div class="rd-bar"></div>';
+    return '<div class="rd-bar">' + segs.filter(x => x.n > 0).map(x =>
+      `<span style="width:${x.n / total * 100}%; background:${x.color};" title="${x.label}: ${x.n} (${pct(x.n, total)}%)"></span>`).join('') + '</div>';
+  };
+  const legendRow = (color, label, n, total) =>
+    `<div class="rd-row"><span class="dot" style="background:${color};"></span>${label}<span class="num">${n}</span>${total !== undefined ? `<span class="pct">${pct(n, total)}%</span>` : ''}</div>`;
+  const meter = (label, covered, total, color) => `
+    <div class="rd-meter">
+      <div class="rd-meter-top"><span>${label}</span><span><b>${covered}/${total}</b> &middot; ${total ? pct(covered, total) + '%' : '-'}</span></div>
+      ${bar([{ n: covered, color, label: 'มี Control Plan คุม' }, { n: total - covered, color: 'var(--line)', label: 'ยังไม่มีคุม' }])}
+    </div>`;
+
+  // Risk distribution (AP)
+  const apSegs = [
+    { n: s.countH,  color: 'var(--coral)', label: 'AP สูง (H)' },
+    { n: s.countM,  color: 'var(--amber)', label: 'AP กลาง (M)' },
+    { n: s.countL,  color: 'var(--teal)',  label: 'AP ต่ำ (L)' },
+    { n: s.countNA, color: 'var(--slate)', label: 'กรอก S/O/D ไม่ครบ' }
+  ];
+  // Action Tracker progress (AP = H only)
+  const actSegs = [
+    { n: s.closedActions,     color: 'var(--teal)',  label: 'Closed' },
+    { n: s.inProgressActions, color: 'var(--amber)', label: 'In progress' },
+    { n: s.openActions,       color: 'var(--coral)', label: 'Open' }
+  ];
+  const pending = s.openActions + s.inProgressActions;
+
+  // Attention strip: only things a manager must act on
+  const alerts = [];
+  if (s.uncoveredH) alerts.push(`<a onclick="switchTab('cp')">AP สูง ${s.uncoveredH} รายการยังไม่มี Control Plan คุม</a>`);
+  if (s.openActions) alerts.push(`<a onclick="switchTab('action')">Action ของ AP สูง ยังไม่เริ่ม ${s.openActions} รายการ</a>`);
+  if (s.countNA) alerts.push(`<a onclick="switchTab('fmea')">Failure Cause ${s.countNA} รายการยังกรอก S/O/D ไม่ครบ</a>`);
+  const alertHtml = alerts.length
+    ? `<div class="rd-alert"><b>&#9888; ต้องดำเนินการ</b>${alerts.join('')}</div>`
+    : (s.totalCauses ? `<div class="rd-alert ok"><b>&#10003; ไม่มีรายการเร่งด่วน</b><span>AP สูงทุกรายการมี Control Plan คุมและเริ่มดำเนินการแล้ว</span></div>` : '');
+
   el.innerHTML = `
-    <h2 style="margin:0 0 12px;">Risk Dashboard</h2>
-    <div style="display:flex; gap:10px; flex-wrap:wrap;">
-      ${chip('badge-coral', 'AP สูง (H): ' + s.countH, "switchTab('fmea')")}
-      ${chip('badge-amber', 'AP กลาง (M): ' + s.countM, "switchTab('fmea')")}
-      ${chip('badge-teal', 'AP ต่ำ (L): ' + s.countL, "switchTab('fmea')")}
-      ${chip('badge-coral', 'รอดำเนินการ (Open): ' + s.openActions, "switchTab('action')")}
-      ${chip('badge-amber', 'กำลังทำ (In progress): ' + s.inProgressActions, "switchTab('action')")}
-      ${chip('badge-slate', 'Process ยังไม่มี FMEA: ' + s.noFmeaCount, "switchTab('overview')")}
-      ${chip('badge-slate', 'Process ยังไม่มี Control Plan: ' + s.noCpCount, "switchTab('overview')")}
-      ${chip(s.uncoveredH ? 'badge-coral' : 'badge-teal', 'AP H ที่ยังไม่มี Control Plan คุม: ' + s.uncoveredH, "switchTab('cp')")}
+    <div class="rd-head">
+      <div>
+        <h2>Risk Dashboard</h2>
+        <div class="rd-sub">ภาพรวมความเสี่ยงจาก FMEA ทั้งโรงงาน &middot; ${s.processCount} Process &middot; ${s.totalCauses} Failure Cause</div>
+      </div>
+    </div>
+    ${alertHtml}
+    <div class="rd-grid">
+      <button type="button" class="rd-card" onclick="switchTab('fmea')">
+        <div class="rd-card-title"><span>การกระจายความเสี่ยง (AP)</span><span class="go">ดู FMEA &rarr;</span></div>
+        <div class="rd-hero">${s.totalCauses}<small>Failure Cause</small></div>
+        ${bar(apSegs)}
+        <div class="rd-legend">
+          ${legendRow('var(--coral)', 'สูง (H)', s.countH, s.totalCauses)}
+          ${legendRow('var(--amber)', 'กลาง (M)', s.countM, s.totalCauses)}
+          ${legendRow('var(--teal)', 'ต่ำ (L)', s.countL, s.totalCauses)}
+          ${s.countNA ? legendRow('var(--slate)', 'กรอก S/O/D ไม่ครบ', s.countNA, s.totalCauses) : ''}
+        </div>
+      </button>
+      <button type="button" class="rd-card" onclick="switchTab('action')">
+        <div class="rd-card-title"><span>Action Tracker &middot; AP สูง</span><span class="go">ดู Action &rarr;</span></div>
+        <div class="rd-hero">${pending}<small>${s.countH ? 'รายการยังไม่ปิด จาก ' + s.countH : 'ไม่มี AP สูง'}</small></div>
+        ${bar(actSegs)}
+        <div class="rd-legend">
+          ${legendRow('var(--coral)', 'Open (ยังไม่เริ่ม)', s.openActions)}
+          ${legendRow('var(--amber)', 'In progress (กำลังทำ)', s.inProgressActions)}
+          ${legendRow('var(--teal)', 'Closed (ปิดแล้ว)', s.closedActions)}
+        </div>
+      </button>
+      <button type="button" class="rd-card" onclick="switchTab('cp')">
+        <div class="rd-card-title"><span>ความครอบคลุมของ Control Plan</span><span class="go">ดู Coverage &rarr;</span></div>
+        <div class="rd-hero">${s.covH.total ? pct(s.covH.covered, s.covH.total) + '%' : '-'}<small>ของ AP สูงมี Control Plan คุม</small></div>
+        ${meter('AP สูง (H)', s.covH.covered, s.covH.total, 'var(--navy)')}
+        ${meter('AP กลาง (M)', s.covM.covered, s.covM.total, 'var(--navy)')}
+        <div class="rd-foot">
+          <span class="badge ${s.noFmeaCount ? 'badge-amber' : 'badge-slate'}">Process ยังไม่มี FMEA: ${s.noFmeaCount}</span>
+          <span class="badge ${s.noCpCount ? 'badge-amber' : 'badge-slate'}">Process ยังไม่มี Control Plan: ${s.noCpCount}</span>
+        </div>
+      </button>
     </div>
   `;
 }
