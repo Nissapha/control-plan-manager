@@ -385,33 +385,43 @@ function duplicateProcess(pid) {
     enteredBy: userName || 'ไม่ระบุชื่อ',
     enteredAt: Date.now()
   };
+  // causeKeyMap: old linkedMode key -> new key, for every Cause cloned below, so the copied
+  // Characteristics link to the COPY's own Causes instead of the source Process's Causes.
+  const causeKeyMap = {};
   const newFmeaSubProcesses = {};
-  Object.values(src.fmeaSubProcesses || {})
-    .sort((a,b) => orderOf(a) - orderOf(b))
-    .forEach((sp, spIdx) => {
+  Object.entries(src.fmeaSubProcesses || {})
+    .sort((a,b) => orderOf(a[1]) - orderOf(b[1]))
+    .forEach(([spId, sp], spIdx) => {
+      const newSpId = uid();
       const newEffects = {};
-      Object.values(sp.effects || {}).forEach(fe => {
+      Object.entries(sp.effects || {}).forEach(([feId, fe]) => {
+        const newFeId = uid();
         const newModes = {};
-        Object.values(fe.modes || {})
-          .sort((a,b) => orderOf(a) - orderOf(b))
-          .forEach((m, mIdx) => {
+        Object.entries(fe.modes || {})
+          .sort((a,b) => orderOf(a[1]) - orderOf(b[1]))
+          .forEach(([modeId, m], mIdx) => {
+            const newModeId = uid();
             const newCauses = {};
-            Object.values(m.causes || {})
-              .sort((a,b) => orderOf(a) - orderOf(b))
-              .forEach((c, cIdx) => {
+            Object.entries(m.causes || {})
+              .sort((a,b) => orderOf(a[1]) - orderOf(b[1]))
+              .forEach(([causeId, c], cIdx) => {
+                const newCauseId = uid();
                 const { log, updatedBy, updatedAt, ...causeCopy } = c;
-                newCauses[uid()] = { ...causeCopy, order: Date.now() + cIdx, enteredBy: userName || 'ไม่ระบุชื่อ', enteredAt: Date.now() };
+                newCauses[newCauseId] = { ...causeCopy, order: Date.now() + cIdx, enteredBy: userName || 'ไม่ระบุชื่อ', enteredAt: Date.now() };
+                causeKeyMap[[pid, spId, feId, modeId, causeId].join('::')] = [newRef.key, newSpId, newFeId, newModeId, newCauseId].join('::');
               });
-            newModes[uid()] = { failureMode: m.failureMode, order: Date.now() + mIdx, enteredBy: userName || 'ไม่ระบุชื่อ', enteredAt: Date.now(), causes: newCauses };
+            newModes[newModeId] = { failureMode: m.failureMode, order: Date.now() + mIdx, enteredBy: userName || 'ไม่ระบุชื่อ', enteredAt: Date.now(), causes: newCauses };
           });
-        newEffects[uid()] = { feNo: fe.feNo, effect: fe.effect, severity: fe.severity, enteredBy: userName || 'ไม่ระบุชื่อ', enteredAt: Date.now(), modes: newModes };
+        newEffects[newFeId] = { feNo: fe.feNo, effect: fe.effect, severity: fe.severity, enteredBy: userName || 'ไม่ระบุชื่อ', enteredAt: Date.now(), modes: newModes };
       });
-      newFmeaSubProcesses[uid()] = { name: sp.name, order: Date.now() + spIdx, enteredBy: userName || 'ไม่ระบุชื่อ', enteredAt: Date.now(), effects: newEffects };
+      newFmeaSubProcesses[newSpId] = { name: sp.name, order: Date.now() + spIdx, enteredBy: userName || 'ไม่ระบุชื่อ', enteredAt: Date.now(), effects: newEffects };
     });
   if (Object.keys(newFmeaSubProcesses).length) newProcess.fmeaSubProcesses = newFmeaSubProcesses;
   const newChars = {};
   Object.values(src.controlPlan?.chars || {}).forEach(c => {
     const { log, updatedBy, updatedAt, ...charCopy } = c;
+    // Remap links into the copied subtree; links to other Processes (or to deleted Causes) are kept as-is.
+    if (charCopy.linkedMode && causeKeyMap[charCopy.linkedMode]) charCopy.linkedMode = causeKeyMap[charCopy.linkedMode];
     newChars[uid()] = { ...charCopy, enteredBy: userName || 'ไม่ระบุชื่อ', enteredAt: Date.now() };
   });
   if (Object.keys(newChars).length) newProcess.controlPlan = { chars: newChars };
