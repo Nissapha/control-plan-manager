@@ -266,6 +266,8 @@ const db = getDatabase(app);
 
 function uid() { return Math.random().toString(36).slice(2, 10); }
 function escapeHtml(str) { return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+// Encode any text as a JS string literal that is safe inside an onclick="..." attribute (handles ' " \ and newlines)
+function jsArg(str) { return escapeHtml(JSON.stringify(String(str ?? ''))); }
 function nl2br(str) { return escapeHtml(str).replace(/\n/g, '<br>'); }
 function formatTime(ts) { if (!ts) return '-'; const d = new Date(ts); return d.toLocaleDateString('th-TH') + ' ' + d.toLocaleTimeString('th-TH', {hour:'2-digit', minute:'2-digit'}); }
 function whoWhen(o) { return o.updatedBy ? ('แก้ไขล่าสุดโดย ' + escapeHtml(o.updatedBy) + ' \u00b7 ' + formatTime(o.updatedAt)) : ('กรอกโดย ' + escapeHtml(o.enteredBy) + ' \u00b7 ' + formatTime(o.enteredAt)); }
@@ -1108,7 +1110,7 @@ function renderFmeaTable() {
           <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:2px;">
             <button class="btn btn-icon" onclick="moveSubProcess('${pid}','${spId}','up')" title="ขยับขึ้น">&#9650;</button>
             <button class="btn btn-icon" onclick="moveSubProcess('${pid}','${spId}','down')" title="ขยับลง">&#9660;</button>
-            <button class="btn btn-icon" onclick="openHistoryModal('processes/${pid}/fmeaSubProcesses/${spId}','${escapeHtml(sp.name)}')" title="ประวัติ">&#128337;</button>
+            <button class="btn btn-icon" onclick="openHistoryModal('processes/${pid}/fmeaSubProcesses/${spId}',${jsArg(sp.name)})" title="ประวัติ">&#128337;</button>
             <button class="btn btn-icon" onclick="openFeModal('${pid}','${spId}')" title="เพิ่ม Failure Effect">&#10133;</button>
             <button class="btn btn-icon btn-danger" onclick="deleteSubProcess('${pid}','${spId}')" title="ลบ Sub-Process">&times;</button>
           </div>
@@ -1130,7 +1132,7 @@ function renderFmeaTable() {
               <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:2px;">
                 <button class="btn btn-icon" onclick="moveEffect('${pid}','${spId}','${feId}','up')" title="ขยับขึ้น">&#9650;</button>
                 <button class="btn btn-icon" onclick="moveEffect('${pid}','${spId}','${feId}','down')" title="ขยับลง">&#9660;</button>
-                <button class="btn btn-icon" onclick="openHistoryModal('processes/${pid}/fmeaSubProcesses/${spId}/effects/${feId}','FE${escapeHtml(fe.feNo)} ${escapeHtml(fe.effect)}')" title="ประวัติ Effect">&#128337;</button>
+                <button class="btn btn-icon" onclick="openHistoryModal('processes/${pid}/fmeaSubProcesses/${spId}/effects/${feId}',${jsArg('FE' + fe.feNo + ' ' + fe.effect)})" title="ประวัติ Effect">&#128337;</button>
                 <button class="btn btn-icon" onclick="openModeModal('${pid}','${spId}','${feId}')" title="เพิ่ม Failure Mode">&#10133;</button>
                 <button class="btn btn-icon btn-danger" onclick="deleteFailureEffect('${pid}','${spId}','${feId}')" title="ลบ Effect">&times;</button>
               </div>
@@ -1156,7 +1158,7 @@ function renderFmeaTable() {
               <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:2px;">
                 <button class="btn btn-icon" onclick="moveMode('${pid}','${spId}','${feId}','${modeId}','up')" title="ขยับขึ้น">&#9650;</button>
                 <button class="btn btn-icon" onclick="moveMode('${pid}','${spId}','${feId}','${modeId}','down')" title="ขยับลง">&#9660;</button>
-                <button class="btn btn-icon" onclick="openHistoryModal('processes/${pid}/fmeaSubProcesses/${spId}/effects/${feId}/modes/${modeId}','${escapeHtml(m.failureMode)}')" title="ประวัติ">&#128337;</button>
+                <button class="btn btn-icon" onclick="openHistoryModal('processes/${pid}/fmeaSubProcesses/${spId}/effects/${feId}/modes/${modeId}',${jsArg(m.failureMode)})" title="ประวัติ">&#128337;</button>
                 <button class="btn btn-icon" onclick="openCauseModal('${pid}','${spId}','${feId}','${modeId}')" title="เพิ่ม Failure Cause">&#10133;</button>
                 <button class="btn btn-icon btn-danger" onclick="deleteFmMode('${pid}','${spId}','${feId}','${modeId}')" title="ลบ Mode">&times;</button>
               </div>
@@ -1174,7 +1176,7 @@ function renderFmeaTable() {
                 <td class="actions-cell tint-b">
                   <button class="btn btn-icon" onclick="moveCause('${pid}','${spId}','${feId}','${modeId}','${causeId}','up')" title="ขยับขึ้น">&#9650;</button>
                   <button class="btn btn-icon" onclick="moveCause('${pid}','${spId}','${feId}','${modeId}','${causeId}','down')" title="ขยับลง">&#9660;</button>
-                  <button class="btn btn-icon" onclick="openHistoryModal('processes/${pid}/fmeaSubProcesses/${spId}/effects/${feId}/modes/${modeId}/causes/${causeId}','${escapeHtml(c.cause)}')" title="ประวัติ">&#128337;</button>
+                  <button class="btn btn-icon" onclick="openHistoryModal('processes/${pid}/fmeaSubProcesses/${spId}/effects/${feId}/modes/${modeId}/causes/${causeId}',${jsArg(c.cause)})" title="ประวัติ">&#128337;</button>
                   <button class="btn btn-icon" onclick="openCauseModal('${pid}','${spId}','${feId}','${modeId}','${causeId}')" title="แก้ไข">&#9998;</button>
                   <button class="btn btn-icon btn-danger" onclick="deleteCause('${pid}','${spId}','${feId}','${modeId}','${causeId}')" title="ลบ">&times;</button>
                 </td>
@@ -1499,7 +1501,7 @@ function renderCpTable() {
     <td class="tint-b">${escapeHtml(r.frequency)}</td><td class="tint-a">${nl2br(r.qualityRecord)}</td><td class="tint-b">${escapeHtml(r.owner)}</td><td class="tint-a">${nl2br(r.reaction)}</td>
     <td class="tint-b" style="font-size:11px; color:var(--ink-faint);">${whoWhen(r)}</td>
     <td class="actions-cell tint-a">
-      <button class="btn btn-icon" onclick="openHistoryModal('processes/${r.pid}/controlPlan/chars/${r.cid}','${escapeHtml(r.charNo)} \u00b7 ${escapeHtml(r.productChar||r.processChar||'')}')" title="ประวัติ">&#128337;</button>
+      <button class="btn btn-icon" onclick="openHistoryModal('processes/${r.pid}/controlPlan/chars/${r.cid}',${jsArg(r.charNo + ' \u00b7 ' + (r.productChar||r.processChar||''))})" title="ประวัติ">&#128337;</button>
       <button class="btn btn-icon" onclick="openCharModal('${r.pid}','${r.cid}')" title="แก้ไข">&#9998;</button>
       <button class="btn btn-icon btn-danger" onclick="deleteChar('${r.pid}','${r.cid}')" title="ลบ">&times;</button>
     </td>
